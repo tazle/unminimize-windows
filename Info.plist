@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>UnminimizeWindows</string>
+	<key>CFBundleDisplayName</key>
+	<string>Unminimize Windows</string>
+	<key>CFBundleIdentifier</key>
+	<string>net.laurinolli.UnminimizeWindows</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleExecutable</key>
+	<string>UnminimizeWindows</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>Unminimize Windows needs Accessibility access to restore minimized windows of other applications, the same way clicking them in the Dock would.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>net.laurinolli.UnminimizeWindows.scheme</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>unminimize</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Unminimize All Windows</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>unminimizeFrontmost</string>
+			<key>NSPortName</key>
+			<string>UnminimizeWindows</string>
+		</dict>
+	</array>
+</dict>
+</plist>
