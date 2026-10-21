@@ -8,22 +8,40 @@ final class ServiceProvider: NSObject {
         userData: String,
         error outError: AutoreleasingUnsafeMutablePointer<NSString>
     ) {
+        Logger.log("Service invoked (unminimizeFrontmost)")
         do {
-            let count = try Unminimizer.run(bundleIdentifier: nil)
-            NSLog("Unminimize Windows: restored \(count) window(s).")
+            let count = try AppDelegate.shared.performFrontmost()
+            Logger.log("restored \(count) window(s).")
         } catch {
-            NSLog("Unminimize Windows: \(error)")
+            Logger.log("service error: \(error)")
             outError.pointee = "\(error)" as NSString
         }
     }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    static var shared: AppDelegate!
+
     private let serviceProvider = ServiceProvider()
 
+    // Invoking us via a Service or a Shortcuts URL action activates this app, so by the
+    // time our code runs NSWorkspace.frontmostApplication already reports *us*, not the
+    // app the user actually meant. Track the last externally-activated app instead.
+    private var lastExternalFrontmostApp: NSRunningApplication?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Logger.log("applicationDidFinishLaunching, args=\(CommandLine.arguments)")
+        AppDelegate.shared = self
         NSApp.servicesProvider = serviceProvider
         NSUpdateDynamicServices()
+        startTrackingFrontmostApp()
+
+        // Registers this app in System Settings > Privacy & Security > Accessibility
+        // (unchecked) and shows the system consent dialog the first time it isn't trusted.
+        // Must run on every launch, not just when an action is actually requested, so the
+        // app shows up to approve even before the first real invocation.
+        let trusted = promptForAccessibilityIfNeeded()
+        Logger.log("startup trust check = \(trusted)")
 
         // Allow direct CLI testing: `.../UnminimizeWindows [bundle-id]`
         let args = Array(CommandLine.arguments.dropFirst())
@@ -37,30 +55,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///   unminimize://            -> frontmost app
     ///   unminimize://<bundle-id> -> that app specifically
     func application(_ application: NSApplication, open urls: [URL]) {
+        Logger.log("application(_:open:) received \(urls)")
         for url in urls {
             perform(bundleIdentifier: url.host)
         }
     }
 
+    private func isSelf(_ app: NSRunningApplication) -> Bool {
+        app.processIdentifier == ProcessInfo.processInfo.processIdentifier
+    }
+
+    private func startTrackingFrontmostApp() {
+        if let current = NSWorkspace.shared.frontmostApplication, !isSelf(current) {
+            lastExternalFrontmostApp = current
+            Logger.log("initial external frontmost app: \(current.localizedName ?? "?") (\(current.bundleIdentifier ?? "?"))")
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(frontmostAppActivated(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
+    }
+
+    @objc private func frontmostAppActivated(_ note: Notification) {
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              !isSelf(app) else { return }
+        lastExternalFrontmostApp = app
+        Logger.log("tracked external frontmost app: \(app.localizedName ?? "?") (\(app.bundleIdentifier ?? "?"))")
+    }
+
+    @discardableResult
+    func performFrontmost() throws -> Int {
+        let current = NSWorkspace.shared.frontmostApplication
+        let target = (current.flatMap { isSelf($0) ? nil : $0 }) ?? lastExternalFrontmostApp
+        guard let target else {
+            Logger.log("no externally-tracked frontmost app available")
+            throw UnminimizeError.noFrontmostApp
+        }
+        return try Unminimizer.run(pid: target.processIdentifier)
+    }
+
     private func perform(bundleIdentifier: String?) {
         do {
-            let count = try Unminimizer.run(bundleIdentifier: bundleIdentifier)
-            NSLog("Unminimize Windows: restored \(count) window(s) for \(bundleIdentifier ?? "frontmost app").")
+            let count: Int
+            let label: String
+            if let bid = bundleIdentifier, !bid.isEmpty {
+                count = try Unminimizer.run(bundleIdentifier: bid)
+                label = bid
+            } else {
+                count = try performFrontmost()
+                label = "frontmost app"
+            }
+            Logger.log("restored \(count) window(s) for \(label).")
         } catch UnminimizeError.notTrusted {
-            promptForAccessibility()
+            Logger.log("not trusted yet, prompting.")
+            promptForAccessibilityIfNeeded()
         } catch {
-            NSLog("Unminimize Windows: \(error)")
+            Logger.log("perform error: \(error)")
         }
     }
 
-    private func promptForAccessibility() {
-        let alert = NSAlert()
-        alert.messageText = "Accessibility Permission Required"
-        alert.informativeText = "Grant Unminimize Windows access in System Settings > Privacy & Security > Accessibility, then try again."
-        alert.addButton(withTitle: "Open Settings")
-        alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn {
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-        }
+    /// The only API that actually registers this app in the Accessibility list and
+    /// (on a fresh grant) shows the system's own consent dialog. Plain AXIsProcessTrusted()
+    /// only reads status — it never prompts or registers anything.
+    @discardableResult
+    private func promptForAccessibilityIfNeeded() -> Bool {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        return AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
     }
 }

@@ -27,39 +27,54 @@ struct Unminimizer {
 
         var windowsRef: CFTypeRef?
         let err = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef)
-        guard err == .success, let windows = windowsRef as? [AXUIElement] else { return 0 }
+        guard err == .success, let windows = windowsRef as? [AXUIElement] else {
+            Logger.log("unminimizeAll(pid: \(pid)): kAXWindowsAttribute read failed, AXError=\(err.rawValue)")
+            return 0
+        }
+        Logger.log("unminimizeAll(pid: \(pid)): found \(windows.count) window(s)")
 
         var restored = 0
-        for window in windows {
+        for (i, window) in windows.enumerated() {
             var minimizedRef: CFTypeRef?
             let mErr = AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimizedRef)
-            guard mErr == .success,
-                  let isMinimized = (minimizedRef as? NSNumber)?.boolValue,
-                  isMinimized else { continue }
+            guard mErr == .success else {
+                Logger.log("  window[\(i)]: kAXMinimizedAttribute read failed, AXError=\(mErr.rawValue)")
+                continue
+            }
+            guard let isMinimized = (minimizedRef as? NSNumber)?.boolValue, isMinimized else {
+                Logger.log("  window[\(i)]: not minimized, skipping")
+                continue
+            }
 
             let setErr = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            Logger.log("  window[\(i)]: was minimized, setAttribute AXError=\(setErr.rawValue)")
             if setErr == .success { restored += 1 }
         }
         return restored
     }
 
-    /// `bundleIdentifier` nil/empty -> frontmost app. Otherwise the named running app.
-    static func run(bundleIdentifier: String?) throws -> Int {
-        guard AXIsProcessTrusted() else { throw UnminimizeError.notTrusted }
+    /// Target resolved by pid (used for the "frontmost app" path — see AppDelegate's
+    /// frontmost tracker; by the time we're asked to act, NSWorkspace.frontmostApplication
+    /// may already report *this* app, since invoking us via a Service/URL activates us).
+    static func run(pid: pid_t) throws -> Int {
+        let trusted = AXIsProcessTrusted()
+        Logger.log("run(pid: \(pid)): AXIsProcessTrusted() = \(trusted)")
+        guard trusted else { throw UnminimizeError.notTrusted }
+        return unminimizeAll(pid: pid)
+    }
 
-        let target: NSRunningApplication
-        if let bid = bundleIdentifier, !bid.isEmpty {
-            guard let match = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bid }) else {
-                throw UnminimizeError.appNotFound(bid)
-            }
-            target = match
-        } else {
-            guard let front = NSWorkspace.shared.frontmostApplication else {
-                throw UnminimizeError.noFrontmostApp
-            }
-            target = front
+    /// Target resolved by bundle identifier (explicit, used for per-app Shortcuts).
+    static func run(bundleIdentifier: String) throws -> Int {
+        let trusted = AXIsProcessTrusted()
+        Logger.log("run(bundleIdentifier: \(bundleIdentifier)): AXIsProcessTrusted() = \(trusted)")
+        guard trusted else { throw UnminimizeError.notTrusted }
+
+        guard let match = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleIdentifier }) else {
+            Logger.log("no running app with bundle id '\(bundleIdentifier)'")
+            throw UnminimizeError.appNotFound(bundleIdentifier)
         }
+        Logger.log("target app: \(match.localizedName ?? "?") (\(bundleIdentifier)), pid=\(match.processIdentifier)")
 
-        return unminimizeAll(pid: target.processIdentifier)
+        return unminimizeAll(pid: match.processIdentifier)
     }
 }

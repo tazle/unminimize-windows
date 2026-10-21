@@ -12,6 +12,7 @@ rm -rf "$BUILD_DIR"
 mkdir -p "$APP_BUNDLE/Contents/MacOS"
 
 swiftc -O \
+    Sources/Logger.swift \
     Sources/Unminimizer.swift \
     Sources/AppDelegate.swift \
     Sources/main.swift \
