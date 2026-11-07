@@ -1,30 +1,12 @@
-import Foundation
+import os
 
-/// Writes to both the unified log (NSLog, visible in Console.app / `log stream`)
-/// and a plain file you can just `cat`/`tail`, since this app has no window to
-/// show status in and triggering it from a shortcut makes live log streaming
-/// awkward to line up.
+/// Routes everything through the unified logging system (no file to manage) —
+/// inspect with Console.app or:
+///   log stream --predicate 'subsystem == "net.laurinolli.UnminimizeWindows"'
 struct Logger {
-    static let logFileURL: URL = {
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("UnminimizeWindows.log")
-    }()
+    private static let osLog = OSLog(subsystem: "net.laurinolli.UnminimizeWindows", category: "general")
 
     static func log(_ message: String) {
-        NSLog("%@", message)
-
-        let line = "[\(ISO8601DateFormatter().string(from: Date()))] \(message)\n"
-        guard let data = line.data(using: .utf8) else { return }
-
-        if FileManager.default.fileExists(atPath: logFileURL.path) {
-            if let handle = try? FileHandle(forWritingTo: logFileURL) {
-                defer { try? handle.close() }
-                handle.seekToEndOfFile()
-                handle.write(data)
-                return
-            }
-        }
-        try? data.write(to: logFileURL)
+        os_log("%{public}@", log: osLog, type: .default, message)
     }
 }

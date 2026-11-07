@@ -124,11 +124,16 @@ open /Applications/UnminimizeWindows.app                   # frontmost app via S
 
 ## Debugging
 
-Every trust check, target resolution, and per-window decision is logged
-to `~/Library/Logs/UnminimizeWindows.log` (and to the unified log, so
-`log stream --predicate 'process == "UnminimizeWindows"'` also works —
-less convenient here since triggering happens from outside a terminal).
-`tail -f` it while testing a shortcut.
+Every trust check, target resolution, and per-window decision goes to the
+unified log under its own subsystem — no logfile to manage. Watch live
+with:
+
+```sh
+log stream --predicate 'subsystem == "net.laurinolli.UnminimizeWindows"'
+```
+
+Or browse past activity in Console.app (search for the subsystem, or just
+"UnminimizeWindows").
 
 ## Caveats
 
