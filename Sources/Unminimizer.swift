@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import CoreGraphics
 
 enum UnminimizeError: Error, CustomStringConvertible {
     case notTrusted
@@ -61,6 +62,24 @@ struct Unminimizer {
         Logger.log("run(pid: \(pid)): AXIsProcessTrusted() = \(trusted)")
         guard trusted else { throw UnminimizeError.notTrusted }
         return unminimizeAll(pid: pid)
+    }
+
+    /// Topmost on-screen, normal-layer window's owning pid, excluding `selfPid`. Used as a
+    /// cold-start fallback for frontmost detection: this app never creates a window, so it
+    /// can never shadow the real answer here, unlike NSWorkspace.frontmostApplication which
+    /// reports us the instant we're activated to handle a Service/URL request.
+    static func frontmostWindowOwnerPid(excluding selfPid: pid_t) -> pid_t? {
+        let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let infoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        for info in infoList {
+            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
+            guard let ownerPid = info[kCGWindowOwnerPID as String] as? Int else { continue }
+            if pid_t(ownerPid) == selfPid { continue }
+            return pid_t(ownerPid)
+        }
+        return nil
     }
 
     /// Target resolved by bundle identifier (explicit, used for per-app Shortcuts).

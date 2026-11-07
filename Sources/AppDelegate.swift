@@ -88,12 +88,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     func performFrontmost() throws -> Int {
         let current = NSWorkspace.shared.frontmostApplication
-        let target = (current.flatMap { isSelf($0) ? nil : $0 }) ?? lastExternalFrontmostApp
-        guard let target else {
-            Logger.log("no externally-tracked frontmost app available")
-            throw UnminimizeError.noFrontmostApp
+        if let current, !isSelf(current) {
+            Logger.log("resolved frontmost via NSWorkspace: \(current.localizedName ?? "?")")
+            return try Unminimizer.run(pid: current.processIdentifier)
         }
-        return try Unminimizer.run(pid: target.processIdentifier)
+        if let tracked = lastExternalFrontmostApp {
+            Logger.log("resolved frontmost via tracker: \(tracked.localizedName ?? "?")")
+            return try Unminimizer.run(pid: tracked.processIdentifier)
+        }
+        // Cold start: we were just launched to handle this request and never observed
+        // any prior activation. Fall back to the window server's own on-screen z-order.
+        if let pid = Unminimizer.frontmostWindowOwnerPid(excluding: ProcessInfo.processInfo.processIdentifier) {
+            let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "pid \(pid)"
+            Logger.log("resolved frontmost via window z-order fallback: \(name)")
+            return try Unminimizer.run(pid: pid)
+        }
+        Logger.log("no frontmost app resolvable by any method")
+        throw UnminimizeError.noFrontmostApp
     }
 
     private func perform(bundleIdentifier: String?) {
