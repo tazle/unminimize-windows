@@ -16,6 +16,18 @@ work "regardless of the application": one global shortcut, whatever app has
 focus when you press it. Pass a bundle identifier instead to target a
 specific app regardless of what's frontmost.
 
+Frontmost detection has to work around one wrinkle: invoking this app (via a
+Service or a Shortcuts URL action) activates *it*, so by the time its code
+runs, `NSWorkspace.frontmostApplication` often reports itself rather than
+the app you were actually using. It resolves the real target in three
+steps, in order: (1) the current frontmost app, if it isn't this app; (2)
+otherwise, the last externally-activated app it observed via
+`NSWorkspace.didActivateApplicationNotification` (tracked continuously
+while running); (3) on a cold start, with no tracking history yet, the
+owner of the topmost on-screen window per `CGWindowListCopyWindowInfo` —
+safe to use as a fallback because this app never creates a window itself,
+so it can never be mistaken for "the real" frontmost one there.
+
 ## Why a standalone app, not Automator/Script Editor
 
 macOS grants Accessibility trust to the specific signed binary that calls
@@ -25,8 +37,8 @@ system's `Shortcuts Events` helper, *that* process is what shows up (and
 needs approval) in System Settings → Privacy & Security → Accessibility —
 not some app you merely tell them to run. Wrapping the AX calls in their own
 tiny app bundle (`UnminimizeWindows.app`) means that's the only entry you
-ever have to approve, and it stays stable across rebuilds (same identifier)
-as long as you sign it consistently (see below).
+ever have to approve. The grant does get invalidated by every rebuild
+unless you sign consistently (see below).
 
 Two trigger paths are built in, both landing the AX call inside this app's
 own process:
@@ -57,13 +69,23 @@ shortcut.
 
 ```sh
 ./build.sh
-cp -R build/UnminimizeWindows.app /Applications/
+killall UnminimizeWindows 2>/dev/null   # it stays running in the background; a plain
+                                         # file copy over it has no effect until relaunched
+ditto build/UnminimizeWindows.app /Applications/UnminimizeWindows.app
+open /Applications/UnminimizeWindows.app
 ```
 
+Only ever build/install into one location — if an old copy lingers
+elsewhere (e.g. you launched straight from `build/` once), both can end up
+registered with Launch Services and it becomes unpredictable which one
+actually answers a Service/URL request. `lsregister -dump | grep -A2
+UnminimizeWindows.app` shows every registered copy.
+
 `build.sh` ad-hoc signs by default. Ad-hoc signatures are a hash of the
-binary, so Accessibility trust can be invalidated by every rebuild. If
-you'll iterate on this, create a self-signed certificate once (Keychain
-Access → Certificate Assistant → "Code Signing" type) and build with:
+binary, so Accessibility trust gets invalidated by every rebuild — you'll
+need to re-toggle the permission each time. If you'll iterate on this,
+create a self-signed certificate once (Keychain Access → Certificate
+Assistant → "Code Signing" type) and build with:
 
 ```sh
 SIGN_IDENTITY="Your Cert Name" ./build.sh
@@ -100,7 +122,13 @@ open -a UnminimizeWindows.app --args com.apple.TextEdit   # specific app
 open /Applications/UnminimizeWindows.app                   # frontmost app via Service/URL
 ```
 
-Logs go to the unified log (`log stream --predicate 'eventMessage contains "Unminimize Windows"'`).
+## Debugging
+
+Every trust check, target resolution, and per-window decision is logged
+to `~/Library/Logs/UnminimizeWindows.log` (and to the unified log, so
+`log stream --predicate 'process == "UnminimizeWindows"'` also works —
+less convenient here since triggering happens from outside a terminal).
+`tail -f` it while testing a shortcut.
 
 ## Caveats
 
